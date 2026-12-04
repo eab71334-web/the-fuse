@@ -117,7 +117,7 @@ func _build_room() -> void:
 	env.background_color = Color("0B1014")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color("3A6070")
-	env.ambient_light_energy = 0.6
+	env.ambient_light_energy = 1.4
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -129,8 +129,20 @@ func _build_room() -> void:
 	var lamp := OmniLight3D.new()
 	lamp.position = Vector3(0, 3.5, 0)
 	lamp.light_color = LAMP
-	lamp.light_energy = 2.2
-	lamp.omni_range = 11
+	lamp.light_energy = 4.0
+	lamp.omni_range = 13
+	# ضوء بارد على وش الخصم وضوء تعبئة من جهة اللاعب
+	var rim := OmniLight3D.new()
+	rim.position = Vector3(1.6, 2.8, -3.0)
+	rim.light_color = Color("7FB8D0")
+	rim.light_energy = 2.5
+	rim.omni_range = 5
+	add_child(rim)
+	var fill := DirectionalLight3D.new()
+	fill.rotation_degrees = Vector3(-50, 25, 0)
+	fill.light_color = BONE
+	fill.light_energy = 0.5
+	add_child(fill)
 	lamp.shadow_enabled = true
 	add_child(lamp)
 	_box(Vector3(6.4, 0.3, 9), Vector3(0, -0.15, 0), _grain(_mat(Color("4A3426"), 0.5, 0.65)))
@@ -166,7 +178,7 @@ func _build_bomb() -> void:
 			_cyl(0.15, 0.2, Vector3.ZERO, _mat(Color("999999"), 0.9, 0.3), pivot)
 			halves.append(pivot)
 		wire_nodes.append(halves)
-		marks.append(_text3d("", Vector3(x, 1.0, 0.2), 90, BONE))
+		marks.append(_text3d("", Vector3(x, 0.9, 1.5), 40, BONE))
 
 func _item(id: String, pos: Vector3) -> void:
 	var n := Node3D.new()
@@ -202,7 +214,7 @@ func _lamp_button(color: Color, pos: Vector3, text: String) -> Node3D:
 	dome.radius = 0.36
 	dome.height = 0.5
 	_mesh(dome, Vector3(0, 0.15, 0), _mat(color, 0.1, 0.15, 1.2), n)
-	_text3d(text, Vector3(0, 0.7, 0), 64, BONE, n).name = "Text"
+	_text3d(text, Vector3(0, 0.1, 0.8), 48, BONE, n).name = "Text"
 	n.visible = false
 	return n
 
@@ -273,9 +285,9 @@ func _refresh() -> void:
 			if i == r.taped:
 				text = "🔒"
 			elif known.has(i):
-				text = "مفخخ" if known[i] else "سليم"
+				text = "💣" if known[i] else "✓"
 			elif my_peek.has(i):
-				text = "(مفخخ)" if my_peek[i] else "(سليم)"
+				text = "💣؟" if my_peek[i] else "✓؟"
 		marks[i].text = text
 	for id in items:
 		items[id].visible = not used_lens if id == "lens" else r.items[0][id]
