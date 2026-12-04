@@ -1,0 +1,53 @@
+name: Build
+on: [push, workflow_dispatch]
+env:
+  V: 4.3
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    container: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test and export
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates ~/.config build
+          mv /root/.local/share/godot/export_templates/${V}.stable ~/.local/share/godot/export_templates/ 2>/dev/null || true
+          cp -r /root/.config/godot ~/.config/ 2>/dev/null || true
+          godot --headless --import
+          godot --headless -s tests/test_rules.gd 2>&1 | tee test.log
+          grep -q "failed: 0" test.log && ! grep -q "SCRIPT ERROR" test.log
+          godot --headless --export-debug Android build/the-fuse.apk
+          test -s build/the-fuse.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: the-fuse-apk
+          path: build/the-fuse.apk
+  ios:
+    needs: android
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot
+        run: |
+          B=https://github.com/godotengine/godot/releases/download/${V}-stable
+          curl -fsSLO $B/Godot_v${V}-stable_macos.universal.zip
+          curl -fsSLO $B/Godot_v${V}-stable_export_templates.tpz
+          unzip -q Godot_v${V}-stable_macos.universal.zip
+          T="$HOME/Library/Application Support/Godot/export_templates/${V}.stable"
+          mkdir -p "$T"
+          unzip -q -j Godot_v${V}-stable_export_templates.tpz 'templates/ios.zip' 'templates/version.txt' -d "$T"
+      - name: Export unsigned IPA
+        run: |
+          G=./Godot.app/Contents/MacOS/Godot
+          mkdir -p build/ios
+          $G --headless --import
+          $G --headless --export-release iOS build/ios/TheFuse.ipa
+          cd build/ios
+          xcodebuild -project TheFuse.xcodeproj -scheme TheFuse -sdk iphoneos -configuration Release -derivedDataPath dd CODE_SIGNING_ALLOWED=NO build
+          mkdir Payload
+          cp -R dd/Build/Products/Release-iphoneos/*.app Payload/
+          zip -qr the-fuse-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: the-fuse-ipa
+          path: build/ios/the-fuse-unsigned.ipa
