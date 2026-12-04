@@ -1,178 +1,498 @@
-extends Control
+extends Node3D
 
 const Rules = preload("res://rules.gd")
-const BG = Color("0B1014")
-const RUST = Color("4A3426")
 const LAMP = Color("F29F3D")
 const DANGER = Color("E5342B")
 const BONE = Color("D9D0BA")
 const WIRE_COLORS = ["E5342B", "F2C14B", "3FA7D6", "6BBF59", "E8E2D0", "9B6BD3"]
+const ITEM_NAMES = {"lens": "العدسة", "tape": "الشريط", "double": "مقص مزدوج", "shuffle": "الخلط"}
+
+enum {IDLE, PLAY, TAPE, CLAIM, ANSWER, OVER}
 
 var r := Rules.new()
-var selected := -1
+var state := IDLE
+var wait := 1.6          # مهلة الخصم، الاختبار يخليها صغيرة
+var known := {}          # أسلاك انكشفت للجميع
+var my_peek := {}
+var enemy_peek := {}
 var peeked := -1
-var known := {}  # أسلاك انكشفت للجميع
-var busy := false
-var status: Label
-var info: Label
-var wire_buttons: Array[Button] = []
-var actions: VBoxContainer
+var claim_says := false
+var used_lens := false
+var seen_round := 0
+var game_id := 0
+
+var cam: Camera3D
+var wire_nodes: Array = []  # [نصف علوي، نصف سفلي]
+var marks: Array[Label3D] = []
+var items := {}
+var yes_lamp: Node3D
+var no_lamp: Node3D
+var timer_label: Label3D
+var hud: Label
+var message: Label
+var sounds := {}
+var press := Vector2.ZERO
+var shake := 0.0
+var time := 0.0
 
 func _ready() -> void:
-	var bg := ColorRect.new()
-	bg.color = BG
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(bg)
-	var box := VBoxContainer.new()
-	box.set_anchors_preset(Control.PRESET_FULL_RECT)
-	box.offset_left = 30
-	box.offset_right = -30
-	box.offset_top = 80
-	box.offset_bottom = -40
-	box.add_theme_constant_override("separation", 20)
-	add_child(box)
-	info = _label(box, 34, LAMP)
-	status = _label(box, 32, BONE)
-	status.custom_minimum_size.y = 150
-	var row := HBoxContainer.new()
-	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	box.add_child(row)
-	for i in 6:
-		var b := Button.new()
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.add_theme_font_size_override("font_size", 40)
-		b.pressed.connect(_select.bind(i))
-		row.add_child(b)
-		wire_buttons.append(b)
-	actions = VBoxContainer.new()
-	actions.custom_minimum_size.y = 360
-	box.add_child(actions)
-	_restart()
+	_build_room()
+	_build_bomb()
+	_build_items()
+	_build_ui()
+	for n in ["cut", "tick", "boom"]:
+		var path := "res://sounds/%s.mp3" % n
+		if ResourceLoader.exists(path):
+			var p := AudioStreamPlayer.new()
+			p.stream = load(path)
+			add_child(p)
+			sounds[n] = p
+	if sounds.has("tick"):
+		sounds.tick.stream.loop = true
+		sounds.tick.volume_db = -8
+		sounds.tick.play()
+	restart()
 
-func _label(parent: Node, font_size: int, color: Color) -> Label:
-	var l := Label.new()
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	l.add_theme_font_size_override("font_size", font_size)
-	l.add_theme_color_override("font_color", color)
+func _mat(color: Color, metal := 0.0, rough := 0.8, glow := 0.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = color
+	m.metallic = metal
+	m.roughness = rough
+	if glow > 0.0:
+		m.emission_enabled = true
+		m.emission = color
+		m.emission_energy_multiplier = glow
+	return m
+
+# خشونة المعدن والصدأ
+func _grain(m: StandardMaterial3D) -> StandardMaterial3D:
+	var noise := FastNoiseLite.new()
+	noise.frequency = 0.03
+	var tex := NoiseTexture2D.new()
+	tex.noise = noise
+	tex.seamless = true
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(0.45, 0.45, 0.45))
+	ramp.set_color(1, Color(1, 1, 1))
+	tex.color_ramp = ramp
+	m.albedo_texture = tex
+	m.uv1_triplanar = true
+	return m
+
+func _mesh(mesh: Mesh, pos: Vector3, mat: Material, parent: Node = self) -> MeshInstance3D:
+	var n := MeshInstance3D.new()
+	n.mesh = mesh
+	n.position = pos
+	n.material_override = mat
+	parent.add_child(n)
+	return n
+
+func _box(size: Vector3, pos: Vector3, mat: Material, parent: Node = self) -> MeshInstance3D:
+	var m := BoxMesh.new()
+	m.size = size
+	return _mesh(m, pos, mat, parent)
+
+func _cyl(radius: float, height: float, pos: Vector3, mat: Material, parent: Node = self) -> MeshInstance3D:
+	var m := CylinderMesh.new()
+	m.top_radius = radius
+	m.bottom_radius = radius
+	m.height = height
+	return _mesh(m, pos, mat, parent)
+
+func _text3d(text: String, pos: Vector3, size: int, color: Color, parent: Node = self) -> Label3D:
+	var l := Label3D.new()
+	l.text = text
+	l.position = pos
+	l.font_size = size
+	l.pixel_size = 0.005
+	l.modulate = color
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.no_depth_test = true
 	parent.add_child(l)
 	return l
 
-func _style(color: Color) -> StyleBoxFlat:
-	var s := StyleBoxFlat.new()
-	s.bg_color = color
-	s.set_corner_radius_all(10)
-	return s
+func _build_room() -> void:
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("0B1014")
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color("3A6070")
+	env.ambient_light_energy = 0.6
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+	cam = Camera3D.new()
+	cam.keep_aspect = Camera3D.KEEP_WIDTH
+	cam.fov = 48
+	add_child(cam)
+	cam.look_at_from_position(Vector3(0, 7.2, 5.4), Vector3(0, 0, -0.2))
+	var lamp := OmniLight3D.new()
+	lamp.position = Vector3(0, 3.5, 0)
+	lamp.light_color = LAMP
+	lamp.light_energy = 2.2
+	lamp.omni_range = 11
+	lamp.shadow_enabled = true
+	add_child(lamp)
+	_box(Vector3(6.4, 0.3, 9), Vector3(0, -0.15, 0), _grain(_mat(Color("4A3426"), 0.5, 0.65)))
+	_box(Vector3(20, 8, 0.3), Vector3(0, 1, -6), _grain(_mat(Color("16323A"))))
+	# الخصم: معطف وقناع غاز
+	var coat := _mat(Color("1B2226"))
+	_box(Vector3(2.4, 1.8, 0.7), Vector3(0, 0.6, -5), coat)
+	var head := SphereMesh.new()
+	head.radius = 0.6
+	head.height = 1.3
+	_mesh(head, Vector3(0, 2.0, -4.8), coat)
+	for x in [-0.23, 0.23]:
+		_cyl(0.16, 0.1, Vector3(x, 2.15, -4.22), _mat(LAMP, 0.2, 0.1, 1.5)).rotation.x = PI / 2
+	_cyl(0.26, 0.35, Vector3(0, 1.7, -4.2), _grain(_mat(Color("3C403C"), 0.8, 0.4))).rotation.x = PI / 2
 
-func _action(text: String, callback: Callable) -> void:
-	var b := Button.new()
-	b.text = text
-	b.custom_minimum_size.y = 100
-	b.add_theme_font_size_override("font_size", 34)
-	b.add_theme_stylebox_override("normal", _style(RUST))
-	b.pressed.connect(callback)
-	actions.add_child(b)
+func _build_bomb() -> void:
+	var steel := _grain(_mat(Color("4A5240"), 0.7, 0.45))
+	_box(Vector3(4.6, 0.6, 1.1), Vector3(0, 0.3, -1.7), steel)
+	_box(Vector3(4.6, 0.5, 0.7), Vector3(0, 0.25, 1.5), steel)
+	_box(Vector3(1.8, 0.08, 0.7), Vector3(0, 0.64, -1.7), _mat(Color("050505"), 0.0, 0.2))
+	timer_label = _text3d("00:60", Vector3(0, 0.85, -1.7), 110, DANGER)
+	for x in [-2.0, 2.0]:
+		_cyl(0.22, 1.2, Vector3(x, 0.75, -1.7), _mat(Color("8A2A1E"), 0.3, 0.5)).rotation.x = PI / 2
+	for i in 6:
+		var x := -1.75 + i * 0.7
+		var mat := _mat(Color(WIRE_COLORS[i]), 0.0, 0.35, 0.15)
+		var halves := []
+		for side in [-1, 1]:
+			var pivot := Node3D.new()
+			pivot.position = Vector3(x, 0.55, -1.15 if side < 0 else 1.15)
+			add_child(pivot)
+			_cyl(0.1, 1.2, Vector3(0, 0, -side * 0.575), mat, pivot).rotation.x = PI / 2
+			_cyl(0.15, 0.2, Vector3.ZERO, _mat(Color("999999"), 0.9, 0.3), pivot)
+			halves.append(pivot)
+		wire_nodes.append(halves)
+		marks.append(_text3d("", Vector3(x, 1.0, 0.2), 90, BONE))
 
-func _clear_actions() -> void:
-	for c in actions.get_children():
-		actions.remove_child(c)
-		c.queue_free()
+func _item(id: String, pos: Vector3) -> void:
+	var n := Node3D.new()
+	n.position = pos
+	add_child(n)
+	var metal := _grain(_mat(Color("8C8C88"), 0.9, 0.3))
+	match id:
+		"lens":
+			var ring := TorusMesh.new()
+			ring.inner_radius = 0.22
+			ring.outer_radius = 0.32
+			_mesh(ring, Vector3.ZERO, metal, n)
+			_box(Vector3(0.1, 0.1, 0.4), Vector3(0, 0, 0.46), _mat(Color("2A1A10")), n)
+		"tape":
+			var roll := TorusMesh.new()
+			roll.inner_radius = 0.14
+			roll.outer_radius = 0.33
+			_mesh(roll, Vector3.ZERO, _mat(Color("1F5F8B")), n)
+		"double":
+			for a in [-0.4, 0.4]:
+				_box(Vector3(0.09, 0.09, 0.8), Vector3.ZERO, metal, n).rotation.y = a
+		"shuffle":
+			_box(Vector3(0.45, 0.45, 0.45), Vector3(0, 0.1, 0), _mat(Color("D9D0BA")), n).rotation.y = 0.6
+	_text3d(ITEM_NAMES[id], Vector3(0, 0.25, 0.6), 48, BONE, n)
+	items[id] = n
 
-func _restart() -> void:
+func _lamp_button(color: Color, pos: Vector3, text: String) -> Node3D:
+	var n := Node3D.new()
+	n.position = pos
+	add_child(n)
+	_cyl(0.5, 0.2, Vector3.ZERO, _grain(_mat(Color("333333"), 0.9, 0.4)), n)
+	var dome := SphereMesh.new()
+	dome.radius = 0.36
+	dome.height = 0.5
+	_mesh(dome, Vector3(0, 0.15, 0), _mat(color, 0.1, 0.15, 1.2), n)
+	_text3d(text, Vector3(0, 0.7, 0), 64, BONE, n).name = "Text"
+	n.visible = false
+	return n
+
+func _build_items() -> void:
+	var x := -1.8
+	for id in ITEM_NAMES:
+		_item(id, Vector3(x, 0.15, 2.75))
+		x += 1.2
+	yes_lamp = _lamp_button(Color("6BBF59"), Vector3(-1.3, 0.1, 3.9), "")
+	no_lamp = _lamp_button(DANGER, Vector3(1.3, 0.1, 3.9), "")
+
+func _build_ui() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	for top in [true, false]:
+		var l := Label.new()
+		l.set_anchors_preset(Control.PRESET_TOP_WIDE)
+		l.offset_top = 50 if top else 150
+		l.offset_left = 20
+		l.offset_right = -20
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		l.add_theme_font_size_override("font_size", 34 if top else 30)
+		l.add_theme_color_override("font_color", LAMP if top else BONE)
+		layer.add_child(l)
+		if top:
+			hud = l
+		else:
+			message = l
+
+func _say(text: String) -> void:
+	message.text = text
+
+func _play(n: String) -> void:
+	if sounds.has(n):
+		sounds[n].play()
+
+func restart() -> void:
+	game_id += 1
 	r = Rules.new()
 	r.new_round()
-	_reset_marks()
-	busy = false
-	status.text = "دورك. اختار سلك"
-	_refresh()
+	seen_round = 0
+	_check_round()
+	_begin_player()
+	_say("اسحب بالعرض على سلك باش تقصه\nاسحبه لفوق باش تجبر الخصم")
 
-func _reset_marks() -> void:
-	selected = -1
-	peeked = -1
-	known.clear()
+func _check_round() -> void:
+	if seen_round != r.round_no:
+		seen_round = r.round_no
+		known.clear()
+		my_peek.clear()
+		enemy_peek.clear()
+
+func _lamps(yes_text: String, no_text: String) -> void:
+	yes_lamp.visible = yes_text != ""
+	no_lamp.visible = no_text != ""
+	yes_lamp.get_node("Text").text = yes_text
+	no_lamp.get_node("Text").text = no_text
 
 func _refresh() -> void:
-	info.text = "أرواحك: %d    الخصم: %d\nأسلاك مفخخة: %d" % [r.lives[0], r.lives[1], r.live_left()]
+	hud.text = "أرواحك: %d    الخصم: %d\nمفخخ: %d" % [maxi(r.lives[0], 0), maxi(r.lives[1], 0), r.live_left()]
 	for i in 6:
-		var b := wire_buttons[i]
-		var color := Color(WIRE_COLORS[i])
-		if r.cut[i]:
-			color = Color("222222")
-		b.disabled = r.cut[i] or busy
-		b.text = "✂" if r.cut[i] else ("💣" if known.get(i, false) else ("✓" if known.has(i) else ""))
-		var s := _style(color)
-		if i == selected:
-			s.set_border_width_all(10)
-			s.border_color = BONE
-		for state in ["normal", "hover", "pressed", "disabled"]:
-			b.add_theme_stylebox_override(state, s)
-		b.add_theme_color_override("font_color", BG)
-	_clear_actions()
-	if r.winner() >= 0:
-		status.text = "فزت!" if r.winner() == 0 else "خسرت!"
-		_action("العب من جديد", _restart)
-	elif not busy and selected >= 0:
-		_action("قص السلك بنفسك", _player_cut.bind(0))
-		_action("اجبر الخصم يقصه", _player_cut.bind(1))
-		if peeked < 0:
-			_action("🔍 شوف السلك سراً (مرة في الدور)", _peek)
+		for k in 2:
+			wire_nodes[i][k].rotation.x = (0.45 if k == 0 else -0.45) if r.cut[i] else 0.0
+		var text := ""
+		if not r.cut[i]:
+			if i == r.taped:
+				text = "🔒"
+			elif known.has(i):
+				text = "مفخخ" if known[i] else "سليم"
+			elif my_peek.has(i):
+				text = "(مفخخ)" if my_peek[i] else "(سليم)"
+		marks[i].text = text
+	for id in items:
+		items[id].visible = not used_lens if id == "lens" else r.items[0][id]
 
-func _select(i: int) -> void:
-	selected = i
+func _game_over() -> bool:
+	if r.winner() < 0:
+		return false
+	state = OVER
+	_say("فزت!" if r.winner() == 0 else "خسرت!")
+	_lamps("العب من جديد", "")
+	_refresh()
+	return true
+
+func _begin_player() -> void:
+	if _game_over():
+		return
+	state = PLAY
+	used_lens = false
+	if r.taped >= 0 and r.uncut() == [r.taped]:
+		r.taped = -1
+	_lamps("", "")
 	_refresh()
 
-func _do_cut(i: int, cutter: int) -> void:
-	var before := r.wires.duplicate()
-	var boom := r.cut_wire(i, cutter)
-	status.text = ("انت" if cutter == 0 else "الخصم") + (" قص... انفجار! 💥" if boom else " قص... سليم")
-	if r.live_left() == 2 and not r.cut.has(true) and before != []:
-		_reset_marks()
-		status.text += "\nجولة جديدة"
-	selected = -1
+func _pause() -> bool:
+	var id := game_id
+	await get_tree().create_timer(wait).timeout
+	return id == game_id
 
-func _player_cut(cutter: int) -> void:
-	_do_cut(selected, cutter)
-	peeked = -1
-	_after_move()
-
-func _after_move() -> void:
-	busy = r.turn == 1 and r.winner() < 0
-	_refresh()
-	if busy:
-		await get_tree().create_timer(1.8).timeout
+func _continue() -> void:
+	if _game_over():
+		return
+	if r.turn == 0:
+		_begin_player()
+	else:
 		_enemy_turn()
 
-func _peek() -> void:
-	peeked = selected
-	busy = true
+func do_cut(i: int, cutter: int) -> void:
+	state = IDLE
+	_lamps("", "")
+	var who := "انت" if cutter == 0 else "الخصم"
+	var round_before := r.round_no
+	_play("cut")
+	var boom := r.cut_wire(i, cutter)
+	_say(who + (" قص... انفجار! 💥" if boom else " قص... سليم"))
+	if boom:
+		_play("boom")
+		shake = 0.5
+		Input.vibrate_handheld(400)
+	if r.round_no != round_before:
+		message.text += "\nجولة جديدة"
+	_check_round()
 	_refresh()
-	status.text = "السلك " + ("مفخخ 💣" if r.wires[peeked] else "سليم ✓") + "\nشن تقول للخصم؟"
-	_action("قوله: سليم", _claim.bind(false))
-	_action("قوله: مفخخ", _claim.bind(true))
-
-func _claim(says_live: bool) -> void:
-	busy = false
-	# الخصم يكذبك أحياناً
-	if randf() < 0.35:
-		var loser := r.challenge(peeked, says_live, 0)
-		known[peeked] = r.wires[peeked]
-		status.text = "الخصم كذبك! " + ("انكشفت، خسرت روح" if loser == 0 else "طلعت صادق، هو خسر روح")
-	else:
-		status.text = "الخصم صدقك. كمل دورك"
-	_refresh()
+	if await _pause():
+		_continue()
 
 func _enemy_turn() -> void:
-	var options: Array[int] = []
-	for i in 6:
-		if not r.cut[i]:
-			options.append(i)
-	# يستعمل المعلومات المكشوفة فقط، بدون غش
+	state = IDLE
+	_refresh()
+	if r.taped >= 0 and r.uncut() == [r.taped]:
+		r.taped = -1
+	var options := r.uncut().filter(func(i): return r.can_cut(i))
+	# الخصم يشوف سلك بعدسته ويقول عليه، وساعات يكذب
+	if enemy_peek.is_empty() and randf() < 0.6:
+		peeked = options.pick_random()
+		enemy_peek[peeked] = r.wires[peeked]
+		claim_says = r.wires[peeked] != (randf() < 0.4)
+		marks[peeked].text = "؟"
+		_say("الخصم شاف السلك اللي عليه ؟\nويقول: " + ("مفخخ" if claim_says else "سليم"))
+		state = ANSWER
+		_lamps("نصدقك", "كذاب!")
+		return
+	if await _pause():
+		_enemy_cut()
+
+func _enemy_cut() -> void:
+	var options := r.uncut().filter(func(i): return r.can_cut(i))
+	# يستعمل اللي يعرفه بس، بدون غش
+	var info := enemy_peek.duplicate()
+	info.merge(known, true)
 	var pick: int = options.pick_random()
 	var target := 1 if randf() < 0.5 else 0
 	for i in options:
-		if known.has(i):
+		if info.has(i):
 			pick = i
-			target = 0 if known[i] else 1
+			target = 0 if info[i] else 1
 			break
-	_do_cut(pick, target)
-	_after_move()
+	if randf() < 0.2 and r.use_double():
+		_say("الخصم جهز المقص المزدوج")
+	do_cut(pick, target)
+
+func _answer(believe: bool) -> void:
+	state = IDLE
+	_lamps("", "")
+	if believe:
+		_say("صدقته...")
+	else:
+		var loser := r.challenge(peeked, claim_says, 1)
+		known[peeked] = r.wires[peeked]
+		_say("كان يكذب! خسر روح" if loser == 1 else "كان صادق، خسرت روح")
+	_refresh()
+	if await _pause() and not _game_over():
+		_enemy_cut()
+
+func _claim(says_live: bool) -> void:
+	state = IDLE
+	_lamps("", "")
+	if randf() < 0.35:
+		var loser := r.challenge(peeked, says_live, 0)
+		known[peeked] = r.wires[peeked]
+		_say("الخصم كذبك! " + ("انكشفت وخسرت روح" if loser == 0 else "كنت صادق، هو خسر روح"))
+	else:
+		_say("الخصم صدقك. كمل دورك")
+		enemy_peek[peeked] = says_live
+	if not _game_over():
+		state = PLAY
+		_refresh()
+
+func use_item(id: String) -> void:
+	if state != PLAY:
+		return
+	if id == "lens" and not used_lens:
+		_say("المس السلك اللي تبي تشوفه")
+		state = CLAIM
+		peeked = -1
+	elif id == "tape" and r.items[0].tape:
+		_say("المس السلك اللي تبي تقفله على الخصم")
+		state = TAPE
+	elif id == "double" and r.use_double():
+		_say("الانفجار الجاي ينقص روحين")
+		_refresh()
+	elif id == "shuffle" and r.use_shuffle():
+		known.clear()
+		my_peek.clear()
+		enemy_peek.clear()
+		_say("الأسلاك تخلطت")
+		_refresh()
+
+func tap_wire(i: int) -> void:
+	if r.cut[i]:
+		return
+	if state == TAPE:
+		if r.use_tape(i):
+			_say("قفلت السلك، دور الخصم")
+			_refresh()
+			state = IDLE
+			if await _pause():
+				_enemy_turn()
+		else:
+			state = PLAY
+	elif state == CLAIM and peeked < 0:
+		peeked = i
+		used_lens = true
+		my_peek[i] = r.wires[i]
+		_refresh()
+		_say("السلك " + ("مفخخ" if r.wires[i] else "سليم") + "\nشن تقول للخصم؟")
+		_lamps("قوله: سليم", "قوله: مفخخ")
+
+func _near(point: Vector3, at: Vector2, radius: float) -> bool:
+	return cam.unproject_position(point).distance_to(at) < radius
+
+func _wire_at(at: Vector2) -> int:
+	for i in 6:
+		var a := cam.unproject_position(Vector3(-1.75 + i * 0.7, 0.55, -1.1))
+		var b := cam.unproject_position(Vector3(-1.75 + i * 0.7, 0.55, 1.1))
+		if Geometry2D.get_closest_point_to_segment(at, a, b).distance_to(at) < 40.0:
+			return i
+	return -1
+
+func _unhandled_input(event: InputEvent) -> void:
+	# اللمس يوصل كأحداث ماوس تلقائياً
+	if not event is InputEventMouseButton or event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var at: Vector2 = event.position
+	if event.pressed:
+		press = at
+		return
+	var move := at - press
+	if move.length() > 60.0:
+		if state != PLAY:
+			return
+		if absf(move.x) > absf(move.y):
+			# سحبة بالعرض: أول سلك تقطعه
+			for step in 21:
+				var i := _wire_at(press.lerp(at, step / 20.0))
+				if i >= 0 and r.can_cut(i):
+					do_cut(i, 0)
+					return
+		elif move.y < 0:
+			var i := _wire_at(press)
+			if i >= 0 and r.can_cut(i):
+				do_cut(i, 1)
+		return
+	if yes_lamp.visible and _near(yes_lamp.position, at, 90):
+		if state == OVER:
+			restart()
+		elif state == ANSWER:
+			_answer(true)
+		elif state == CLAIM:
+			_claim(false)
+		return
+	if no_lamp.visible and _near(no_lamp.position, at, 90):
+		if state == ANSWER:
+			_answer(false)
+		elif state == CLAIM:
+			_claim(true)
+		return
+	for id in items:
+		if items[id].visible and _near(items[id].position, at, 60):
+			use_item(id)
+			return
+	var i := _wire_at(at)
+	if i >= 0:
+		tap_wire(i)
+
+func _process(delta: float) -> void:
+	time += delta
+	timer_label.text = "00:%02d" % (59 - int(time) % 60)
+	shake = maxf(shake - delta, 0.0)
+	cam.h_offset = randf_range(-shake, shake) * 0.4
+	cam.v_offset = randf_range(-shake, shake) * 0.4
