@@ -1,0 +1,30 @@
+name: Screens
+on:
+  push:
+    paths: [main.gd, tests/shots.gd, .github/workflows/screens.yml]
+permissions:
+  contents: write
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    container: barichello/godot-ci:4.3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 fonts-noto-core git >/dev/null
+          mkdir -p shots
+          godot --headless --import
+          xvfb-run -a -s "-screen 0 720x1280x24" godot --rendering-driver opengl3 --audio-driver Dummy --resolution 720x1280 -s tests/shots.gd
+          ls -l shots
+      - name: Publish to screenshots branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cp -r shots /tmp/shots
+          cd /tmp/shots
+          git init -q -b screenshots
+          git add .
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm screens
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}" screenshots
