@@ -125,7 +125,7 @@ func _build_room() -> void:
 	cam.keep_aspect = Camera3D.KEEP_WIDTH
 	cam.fov = 48
 	add_child(cam)
-	cam.look_at_from_position(Vector3(0, 7.2, 5.4), Vector3(0, 0, -0.2))
+	cam.look_at_from_position(Vector3(0, 7.6, 5.2), Vector3(0, 0, -1.0))
 	var lamp := OmniLight3D.new()
 	lamp.position = Vector3(0, 3.5, 0)
 	lamp.light_color = LAMP
@@ -149,11 +149,11 @@ func _build_room() -> void:
 	_box(Vector3(20, 8, 0.3), Vector3(0, 1, -6), _grain(_mat(Color("16323A"))))
 	# الخصم: جسم ضايع في الظلام، قناع، ويدين على الطاولة
 	_box(Vector3(2.4, 1.8, 0.7), Vector3(0, 0.4, -5.1), _mat(Color("10161A")))
-	_model("mask", Vector3(0, 1.9, -4.5), 1.9, Vector3.ZERO)
+	_model("mask", Vector3(0, 2.1, -4.3), 2.3, Vector3.ZERO)
 	for side in [-1.0, 1.0]:
-		var hand := _model("glove", Vector3(side * 1.7, 0.25, -3.4), 1.1, Vector3.ZERO)
+		var hand := _model("glove", Vector3(side * 2.35, 0.5, -3.3), 1.7, Vector3(0, 90, 0))
 		hand.scale.x = -side
-		_tint(hand, Color(0.3, 0.28, 0.26))
+		_tint(hand, Color(0.55, 0.5, 0.45))
 
 # يحمل مجسم، يوسطه، ويخلي أكبر بعد فيه = size
 func _model(id: String, pos: Vector3, size: float, rot: Vector3, parent: Node = self) -> Node3D:
@@ -199,8 +199,7 @@ func _build_bomb() -> void:
 	var steel := _grain(_mat(Color("4A5240"), 0.7, 0.45))
 	_box(Vector3(4.6, 0.6, 1.1), Vector3(0, 0.3, -1.7), steel)
 	_box(Vector3(4.6, 0.5, 0.7), Vector3(0, 0.25, 1.5), steel)
-	_box(Vector3(1.8, 0.08, 0.7), Vector3(0, 0.64, -1.7), _mat(Color("050505"), 0.0, 0.2))
-	timer_label = _text3d("00:60", Vector3(0, 0.85, -1.7), 110, DANGER)
+	timer_label = _text3d("00:60", Vector3(0, 0.9, -1.15), 64, DANGER)
 	_model("bomb", Vector3(0, 0.9, -2.2), 4.4, Vector3.ZERO)
 	for i in 6:
 		var x := -1.75 + i * 0.7
