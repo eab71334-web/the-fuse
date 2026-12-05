@@ -455,7 +455,7 @@ func _build_items() -> void:
 	dome.height = 0.24
 	for p in 2:
 		for k in 3:
-			var at := Vector3(-3.7 + k * 0.4, 0.15, 2.8) if p == 0 else Vector3(-0.4 + k * 0.4, 0.15, -4.3 + 0.7)
+			var at := Vector3(-3.0 + k * 0.4, 0.15, 0.9) if p == 0 else Vector3.ZERO
 			if p == 1:
 				at = Vector3(2.7 + k * 0.4, 0.15, -2.0)
 			_cyl(0.16, 0.12, at, _mat(Color("222222"), 0.9, 0.4))
