@@ -1,7 +1,7 @@
 name: Screens
 on:
   push:
-    paths: [main.gd, "models/**", tests/shots.gd, .github/workflows/screens.yml]
+    paths: [project.godot, main.gd, "models/**", tests/shots.gd, .github/workflows/screens.yml]
 permissions:
   contents: write
 jobs:
@@ -16,7 +16,7 @@ jobs:
           apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 fonts-noto-core git >/dev/null
           mkdir -p shots
           godot --headless --import
-          xvfb-run -a -s "-screen 0 720x1280x24" godot --rendering-driver opengl3 --audio-driver Dummy --resolution 720x1280 -s tests/shots.gd
+          xvfb-run -a -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 --audio-driver Dummy --resolution 1280x720 -s tests/shots.gd
           ls -l shots
       - name: Publish to screenshots branch
         env:

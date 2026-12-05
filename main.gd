@@ -28,18 +28,34 @@ var items := {}
 var yes_lamp: Node3D
 var no_lamp: Node3D
 var timer_label: Label3D
-var hud: Label
 var message: Label
 var sounds := {}
 var press := Vector2.ZERO
 var shake := 0.0
 var time := 0.0
+var rig: Node3D          # الصحن الدوار وعليه القنبلة والأسلاك
+var rig_far := false
+var lamp: OmniLight3D
+var candle: OmniLight3D
+var my_hand: Node3D
+var foe_hands: Array[Node3D] = []
+var foe_head: Node3D
+var bulbs := [[], []]
+var fade: ColorRect
+var credit: Label
+var intro_cam := false
+
+const CAM_POS = Vector3(0, 4.3, 5.3)
+const CAM_LOOK = Vector3(0, 0.7, -1.3)
+const NEAR_Z = 0.7
+const FAR_Z = -1.7
 
 func _ready() -> void:
 	_build_room()
 	_build_bomb()
 	_build_items()
 	_build_ui()
+	_build_hands()
 	for n in ["cut", "tick", "boom"]:
 		var path := "res://sounds/%s.mp3" % n
 		if ResourceLoader.exists(path):
@@ -52,6 +68,8 @@ func _ready() -> void:
 		sounds.tick.volume_db = -8
 		sounds.tick.play()
 	restart()
+	if wait > 0.5:
+		_intro()
 
 func _mat(color: Color, metal := 0.0, rough := 0.8, glow := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -77,6 +95,13 @@ func _grain(m: StandardMaterial3D) -> StandardMaterial3D:
 	tex.color_ramp = ramp
 	m.albedo_texture = tex
 	m.uv1_triplanar = true
+	var bump := NoiseTexture2D.new()
+	bump.noise = noise
+	bump.seamless = true
+	bump.as_normal_map = true
+	bump.bump_strength = 6.0
+	m.normal_enabled = true
+	m.normal_texture = bump
 	return m
 
 func _mesh(mesh: Mesh, pos: Vector3, mat: Material, parent: Node = self) -> MeshInstance3D:
@@ -114,46 +139,165 @@ func _text3d(text: String, pos: Vector3, size: int, color: Color, parent: Node =
 func _build_room() -> void:
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("0B1014")
+	env.background_color = Color("030405")
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color("3A6070")
-	env.ambient_light_energy = 1.4
+	env.ambient_light_color = Color("35505C")
+	env.ambient_light_energy = 0.7
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.fog_enabled = true
+	env.fog_light_color = Color("0A1114")
+	env.fog_density = 0.035
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 	cam = Camera3D.new()
-	cam.keep_aspect = Camera3D.KEEP_WIDTH
-	cam.fov = 48
+	cam.fov = 55
 	add_child(cam)
-	cam.look_at_from_position(Vector3(0, 7.6, 5.2), Vector3(0, 0, -1.0))
-	var lamp := OmniLight3D.new()
-	lamp.position = Vector3(0, 3.5, 0)
-	lamp.light_color = LAMP
-	lamp.light_energy = 4.0
-	lamp.omni_range = 13
-	# ضوء بارد على وش الخصم وضوء تعبئة من جهة اللاعب
-	var rim := OmniLight3D.new()
-	rim.position = Vector3(1.6, 2.8, -3.0)
-	rim.light_color = Color("7FB8D0")
-	rim.light_energy = 2.5
-	rim.omni_range = 5
-	add_child(rim)
-	var fill := DirectionalLight3D.new()
-	fill.rotation_degrees = Vector3(-50, 25, 0)
-	fill.light_color = BONE
-	fill.light_energy = 0.5
-	add_child(fill)
+	cam.look_at_from_position(CAM_POS, CAM_LOOK)
+
+	lamp = OmniLight3D.new()
+	lamp.position = Vector3(0, 3.6, -0.6)
+	lamp.light_color = Color("FFC27A")
+	lamp.light_energy = 3.6
+	lamp.omni_range = 12
 	lamp.shadow_enabled = true
 	add_child(lamp)
-	_box(Vector3(6.4, 0.3, 9), Vector3(0, -0.15, 0), _grain(_mat(Color("4A3426"), 0.5, 0.65)))
-	_box(Vector3(20, 8, 0.3), Vector3(0, 1, -6), _grain(_mat(Color("16323A"))))
-	# الخصم: جسم ضايع في الظلام، قناع، ويدين على الطاولة
-	_box(Vector3(2.4, 1.8, 0.7), Vector3(0, 0.4, -5.1), _mat(Color("10161A")))
-	_model("mask", Vector3(0, 2.1, -4.3), 2.3, Vector3.ZERO)
+	var rim := OmniLight3D.new()
+	rim.position = Vector3(2.2, 3.0, -3.4)
+	rim.light_color = Color("6FA8C8")
+	rim.light_energy = 2.2
+	rim.omni_range = 5
+	add_child(rim)
+
+	var table := _grain(_mat(Color("3B281C"), 0.45, 0.55))
+	_box(Vector3(9, 0.35, 8.4), Vector3(0, -0.18, -0.6), table)
+	var iron := _grain(_mat(Color("2A2622"), 0.85, 0.45))
+	for x in [-4.55, 4.55]:
+		_box(Vector3(0.25, 0.5, 8.5), Vector3(x, -0.1, -0.6), iron)
+		for k in 9:
+			_cyl(0.06, 0.06, Vector3(x, 0.18, -4.4 + k * 0.95), _mat(Color("8A6A45"), 0.9, 0.35))
+	_box(Vector3(9.3, 0.5, 0.25), Vector3(0, -0.1, -4.85), iron)
+
+	var concrete := _grain(_mat(Color("3A4240"), 0.0, 0.95))
+	_box(Vector3(20, 12, 0.4), Vector3(0, 2, -8), concrete)
+	for x in [-9.0, 9.0]:
+		_box(Vector3(0.4, 12, 18), Vector3(x, 2, 0), concrete)
+	_box(Vector3(20, 0.3, 20), Vector3(0, -3.5, 0), concrete)
+	# أنابيب صدئة
+	var rust := _grain(_mat(Color("6B3A1F"), 0.8, 0.55))
+	for y in [3.4, 3.9]:
+		_cyl(0.16, 18, Vector3(0, y, -7.5), rust).rotation.z = PI / 2
+	for x in [-6.0, -5.4, 5.8]:
+		_cyl(0.2, 12, Vector3(x, 1, -7.5), rust)
+		for y in [0.0, 2.2]:
+			_cyl(0.3, 0.14, Vector3(x, y, -7.5), iron)
+	# سلاسل متدلية
+	var link := TorusMesh.new()
+	link.inner_radius = 0.09
+	link.outer_radius = 0.15
+	for x in [-3.9, 3.6, 4.6]:
+		for k in 16:
+			var l := _mesh(link, Vector3(x, 5.0 - k * 0.2, -5.6), iron)
+			l.rotation = Vector3(PI / 2, (k % 2) * PI / 2, 0)
+	# خطوط عدّ على الحيط
+	var chalk := _mat(Color("8F9690"), 0.0, 1.0)
+	for g in 4:
+		for k in 4:
+			_box(Vector3(0.04, 0.5, 0.02), Vector3(2.4 + g * 0.8 + k * 0.12, 1.9, -7.78), chalk)
+		_box(Vector3(0.6, 0.04, 0.02), Vector3(2.58 + g * 0.8, 1.9, -7.76), chalk).rotation.z = 0.5
+	# لمبة معلقة بغطاء
+	_cyl(0.02, 3.0, Vector3(0, 5.6, -0.6), iron)
+	var shade := CylinderMesh.new()
+	shade.top_radius = 0.12
+	shade.bottom_radius = 0.6
+	shade.height = 0.4
+	_mesh(shade, Vector3(0, 4.0, -0.6), iron).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# شموع وعلب قديمة
+	var wax := _mat(Color("C9B98F"), 0.0, 0.7)
+	for c in [Vector3(-3.8, 0.35, -3.6), Vector3(-3.45, 0.22, -3.35)]:
+		_cyl(0.14, c.y * 2.0, c, wax)
+		var flame := SphereMesh.new()
+		flame.radius = 0.05
+		flame.height = 0.18
+		_mesh(flame, Vector3(c.x, c.y * 2.0 + 0.1, c.z), _mat(Color("FF9A30"), 0.0, 0.5, 4.0))
+	candle = OmniLight3D.new()
+	candle.position = Vector3(-3.6, 1.1, -3.4)
+	candle.light_color = Color("FF8A30")
+	candle.omni_range = 3.5
+	add_child(candle)
+	for c in [Vector3(3.7, 0.3, -3.5), Vector3(3.3, 0.3, -3.9)]:
+		_cyl(0.22, 0.6, c, rust)
+
+	# الخصم: راس ويدين فقط
+	foe_head = _model("mask", Vector3(0, 2.3, -4.4), 2.4, Vector3.ZERO)
 	for side in [-1.0, 1.0]:
-		var hand := _model("glove", Vector3(side * 2.2, 1.7, -3.0), 2.0, Vector3(40, -90, 0))
-		hand.scale.x = -side
-		_tint(hand, Color(0.8, 0.75, 0.65))
+		var hand := _model("glove", Vector3(side * 2.5, 0.35, -3.0), 1.7, Vector3(0, -90, 0))
+		hand.scale.x = side
+		_tint(hand, Color(0.55, 0.5, 0.45))
+		foe_hands.append(hand)
+
+func _build_hands() -> void:
+	my_hand = Node3D.new()
+	my_hand.position = Vector3(2.0, 0.5, 5.5)
+	add_child(my_hand)
+	_model("cutter", Vector3(0, 0, -0.6), 1.5, Vector3(0, -90, 0), my_hand)
+	var glove := _model("glove", Vector3(0.25, 0.05, 0.35), 1.6, Vector3(0, 90, 0), my_hand)
+	_tint(glove, Color(0.5, 0.45, 0.4))
+	my_hand.visible = false
+
+# يد تمشي للسلك وترجع
+func _reach(hand: Node3D, target: Vector3) -> void:
+	var home := hand.position
+	hand.visible = true
+	var t := create_tween()
+	var d := clampf(wait * 0.2, 0.001, 0.35)
+	t.tween_property(hand, "position", target, d).set_trans(Tween.TRANS_QUAD)
+	t.tween_interval(d)
+	t.tween_property(hand, "position", home, d)
+	if hand == my_hand:
+		t.tween_callback(hand.hide)
+
+func _wire_point(i: int, z: float) -> Vector3:
+	return rig.to_global(Vector3(-1.5 + i * 0.6, 0.5, z))
+
+# الصحن يدور ويوصل القنبلة قدام صاحب الدور
+func _turn_table(far: bool) -> bool:
+	var id := game_id
+	if far != rig_far:
+		rig_far = far
+		var d := clampf(wait * 0.7, 0.001, 1.1)
+		var t := create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC)
+		t.tween_property(rig, "position:z", FAR_Z if far else NEAR_Z, d)
+		t.tween_property(rig, "rotation:y", PI if far else 0.0, d)
+		await t.finished
+	return id == game_id
+
+func _intro() -> void:
+	var id := game_id
+	state = IDLE
+	intro_cam = true
+	fade.color = Color.BLACK
+	credit.visible = true
+	lamp.light_energy = 0.0
+	foe_head.position.y = -1.0
+	rig.position.y = 4.0
+	cam.look_at_from_position(Vector3(0, 6.5, 8.0), Vector3(0, 1.5, -3))
+	_say("")
+	var t := create_tween()
+	t.tween_interval(1.6)
+	t.tween_property(fade, "color:a", 0.0, 0.8)
+	t.tween_callback(credit.hide)
+	for e in [2.0, 0.0, 3.0, 0.4, 3.6]:
+		t.tween_property(lamp, "light_energy", e, 0.12)
+	t.tween_method(func(k: float): cam.look_at_from_position(Vector3(0, 6.5, 8.0).lerp(CAM_POS, k), Vector3(0, 1.5, -3).lerp(CAM_LOOK, k)), 0.0, 1.0, 1.6).set_trans(Tween.TRANS_SINE)
+	t.tween_property(foe_head, "position:y", 2.3, 1.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	t.tween_property(rig, "position:y", 0.0, 0.35).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	t.tween_callback(func(): shake = 0.2)
+	await t.finished
+	intro_cam = false
+	if id == game_id:
+		state = PLAY
+		_say("اسحب بالعرض على سلك باش تقصه، أو لفوق باش تجبر خصمك")
 
 # يحمل مجسم، يوسطه، ويخلي أكبر بعد فيه = size
 func _model(id: String, pos: Vector3, size: float, rot: Vector3, parent: Node = self) -> Node3D:
@@ -196,24 +340,30 @@ func _tint(node: Node, color: Color) -> void:
 		_tint(child, color)
 
 func _build_bomb() -> void:
-	var steel := _grain(_mat(Color("4A5240"), 0.7, 0.45))
-	_box(Vector3(4.6, 0.6, 1.1), Vector3(0, 0.3, -1.7), steel)
-	_box(Vector3(4.6, 0.5, 0.7), Vector3(0, 0.25, 1.5), steel)
-	timer_label = _text3d("00:60", Vector3(0, 0.9, -1.15), 64, DANGER)
-	_model("bomb", Vector3(0, 0.9, -2.2), 4.4, Vector3.ZERO)
+	var iron := _grain(_mat(Color("2A2622"), 0.85, 0.45))
+	_cyl(2.0, 0.12, Vector3(0, 0.03, -0.5), iron)
+	rig = Node3D.new()
+	rig.position = Vector3(0, 0, NEAR_Z)
+	add_child(rig)
+	_cyl(1.9, 0.14, Vector3(0, 0.1, 0), _grain(_mat(Color("4A3426"), 0.7, 0.5)), rig)
+	var steel := _grain(_mat(Color("3E4438"), 0.8, 0.45))
+	_box(Vector3(3.6, 0.35, 0.35), Vector3(0, 0.32, -0.75), steel, rig)
+	_box(Vector3(3.6, 0.35, 0.35), Vector3(0, 0.32, 0.95), steel, rig)
+	_model("bomb", Vector3(0, 0.8, -1.2), 3.2, Vector3.ZERO, rig)
+	timer_label = _text3d("00:59", Vector3(0, 1.45, -1.0), 70, DANGER, rig)
 	for i in 6:
-		var x := -1.75 + i * 0.7
-		var mat := _mat(Color(WIRE_COLORS[i]), 0.0, 0.35, 0.15)
+		var x := -1.5 + i * 0.6
+		var mat := _mat(Color(WIRE_COLORS[i]).darkened(0.25), 0.1, 0.3)
 		var halves := []
 		for side in [-1, 1]:
 			var pivot := Node3D.new()
-			pivot.position = Vector3(x, 0.55, -1.15 if side < 0 else 1.15)
-			add_child(pivot)
-			_cyl(0.1, 1.2, Vector3(0, 0, -side * 0.575), mat, pivot).rotation.x = PI / 2
-			_cyl(0.15, 0.2, Vector3.ZERO, _mat(Color("999999"), 0.9, 0.3), pivot)
+			pivot.position = Vector3(x, 0.55, -0.75 if side < 0 else 0.95)
+			rig.add_child(pivot)
+			_cyl(0.065, 0.88, Vector3(0, 0, -side * 0.42), mat, pivot).rotation.x = PI / 2
+			_cyl(0.11, 0.16, Vector3.ZERO, _mat(Color("8A6A45"), 0.95, 0.3), pivot)
 			halves.append(pivot)
 		wire_nodes.append(halves)
-		marks.append(_text3d("", Vector3(x, 0.9, 1.5), 40, BONE))
+		marks.append(_text3d("", Vector3(x, 0.85, 0.5), 56, BONE, rig))
 
 func _item(id: String, pos: Vector3) -> void:
 	var n := Node3D.new()
@@ -222,69 +372,91 @@ func _item(id: String, pos: Vector3) -> void:
 	var metal := _grain(_mat(Color("8C8C88"), 0.9, 0.3))
 	match id:
 		"lens":
-			_model("lens", Vector3.ZERO, 1.0, Vector3.ZERO, n)
+			_model("lens", Vector3.ZERO, 1.2, Vector3.ZERO, n)
 		"tape":
 			var roll := TorusMesh.new()
-			roll.inner_radius = 0.14
-			roll.outer_radius = 0.33
-			_mesh(roll, Vector3.ZERO, _mat(Color("1F5F8B")), n)
+			roll.inner_radius = 0.16
+			roll.outer_radius = 0.38
+			_mesh(roll, Vector3.ZERO, _grain(_mat(Color("23272A"), 0.2, 0.35)), n)
 		"double":
-			_model("cutter", Vector3.ZERO, 1.0, Vector3.ZERO, n)
+			_model("cutter", Vector3.ZERO, 1.2, Vector3.ZERO, n)
 		"shuffle":
-			_box(Vector3(0.45, 0.45, 0.45), Vector3(0, 0.1, 0), _mat(Color("D9D0BA")), n).rotation.y = 0.6
-	_text3d(ITEM_NAMES[id], Vector3(0, 0.25, 0.6), 48, BONE, n)
+			# مقبض دوار
+			_cyl(0.34, 0.12, Vector3.ZERO, metal, n)
+			for k in 3:
+				_box(Vector3(0.08, 0.1, 0.8), Vector3(0, 0.1, 0), metal, n).rotation.y = k * PI / 3
+			_cyl(0.12, 0.2, Vector3(0, 0.14, 0), _mat(DANGER.darkened(0.4), 0.6, 0.3), n)
+	_text3d(ITEM_NAMES[id], Vector3(0, 0.15, 0.55), 36, BONE.darkened(0.2), n)
 	items[id] = n
 
 func _lamp_button(color: Color, pos: Vector3, text: String) -> Node3D:
 	var n := Node3D.new()
 	n.position = pos
 	add_child(n)
-	_cyl(0.5, 0.2, Vector3.ZERO, _grain(_mat(Color("333333"), 0.9, 0.4)), n)
+	_cyl(0.42, 0.18, Vector3.ZERO, _grain(_mat(Color("333333"), 0.9, 0.4)), n)
 	var dome := SphereMesh.new()
-	dome.radius = 0.36
-	dome.height = 0.5
-	_mesh(dome, Vector3(0, 0.15, 0), _mat(color, 0.1, 0.15, 1.2), n)
-	_text3d(text, Vector3(0, 0.1, 0.8), 48, BONE, n).name = "Text"
+	dome.radius = 0.3
+	dome.height = 0.42
+	_mesh(dome, Vector3(0, 0.13, 0), _mat(color, 0.1, 0.15, 1.4), n)
+	_text3d(text, Vector3(0, 0.75, 0), 46, BONE, n).name = "Text"
 	n.visible = false
 	return n
 
 func _build_items() -> void:
-	var x := -1.8
+	var spots := {"lens": Vector3(-3.4, 0.2, 0.2), "tape": Vector3(-3.2, 0.15, 1.8), "double": Vector3(3.4, 0.15, 0.2), "shuffle": Vector3(3.2, 0.15, 1.8)}
 	for id in ITEM_NAMES:
-		_item(id, Vector3(x, 0.15, 2.75))
-		x += 1.2
-	yes_lamp = _lamp_button(Color("6BBF59"), Vector3(-1.3, 0.1, 3.9), "")
-	no_lamp = _lamp_button(DANGER, Vector3(1.3, 0.1, 3.9), "")
+		_item(id, spots[id])
+	yes_lamp = _lamp_button(Color("6BBF59"), Vector3(-1.3, 0.15, 2.7), "")
+	no_lamp = _lamp_button(DANGER, Vector3(1.3, 0.15, 2.7), "")
+	# الأرواح: لمبات حمراء على الطاولة
+	var dome := SphereMesh.new()
+	dome.radius = 0.13
+	dome.height = 0.24
+	for p in 2:
+		for k in 3:
+			var at := Vector3(-3.7 + k * 0.4, 0.15, 2.8) if p == 0 else Vector3(-0.4 + k * 0.4, 0.15, -4.3 + 0.7)
+			if p == 1:
+				at = Vector3(2.7 + k * 0.4, 0.15, -2.0)
+			_cyl(0.16, 0.12, at, _mat(Color("222222"), 0.9, 0.4))
+			bulbs[p].append(_mesh(dome, at + Vector3(0, 0.1, 0), _mat(DANGER, 0.1, 0.2, 2.0)))
 
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
-	for top in [true, false]:
-		var l := Label.new()
-		l.set_anchors_preset(Control.PRESET_TOP_WIDE)
-		l.offset_top = 50 if top else 150
-		l.offset_left = 20
-		l.offset_right = -20
-		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		l.add_theme_font_size_override("font_size", 34 if top else 30)
-		l.add_theme_color_override("font_color", LAMP if top else BONE)
-		layer.add_child(l)
-		if top:
-			hud = l
-		else:
-			message = l
-
+	# إطار معتم حول الشاشة
+	var vignette := ColorRect.new()
+	vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var shader := Shader.new()
+	shader.code = "shader_type canvas_item;\nvoid fragment() { vec2 d = UV - vec2(0.5); COLOR = vec4(0.0, 0.0, 0.0, smoothstep(0.2, 0.55, dot(d, d) * 1.4) * 0.92); }"
+	var sm := ShaderMaterial.new()
+	sm.shader = shader
+	vignette.material = sm
+	layer.add_child(vignette)
+	message = Label.new()
+	message.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	message.offset_top = -80
+	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	message.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	message.add_theme_font_size_override("font_size", 28)
+	message.add_theme_color_override("font_color", BONE)
+	message.add_theme_color_override("font_outline_color", Color.BLACK)
+	message.add_theme_constant_override("outline_size", 8)
+	layer.add_child(message)
+	fade = ColorRect.new()
+	fade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fade.color = Color(0, 0, 0, 0)
+	layer.add_child(fade)
 	# رخصة CC BY تطلب ذكر أصحاب المجسمات داخل اللعبة
-	var credit := Label.new()
-	credit.text = "3D (CC BY 4.0, modified): Time Bomb - barism09 | Garden Scissors - Luna_Vanhaezebrouck\nMagnifying Glass - re1monsen | Gas Mask - csheffield | Military gloves - Karnaval\nsketchfab.com - creativecommons.org/licenses/by/4.0"
-	credit.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	credit.offset_top = -70
+	credit = Label.new()
+	credit.text = "THE FUSE\n\n3D (CC BY 4.0, modified): Time Bomb - barism09 | Garden Scissors - Luna_Vanhaezebrouck\nMagnifying Glass - re1monsen | Gas Mask - csheffield | Military gloves - Karnaval\nsketchfab.com - creativecommons.org/licenses/by/4.0"
+	credit.set_anchors_preset(Control.PRESET_FULL_RECT)
 	credit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	credit.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	credit.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	credit.add_theme_font_size_override("font_size", 14)
-	credit.modulate = Color(1, 1, 1, 0.5)
+	credit.add_theme_font_size_override("font_size", 18)
+	credit.visible = false
 	layer.add_child(credit)
 
 func _say(text: String) -> void:
@@ -317,7 +489,9 @@ func _lamps(yes_text: String, no_text: String) -> void:
 	no_lamp.get_node("Text").text = no_text
 
 func _refresh() -> void:
-	hud.text = "أرواحك: %d    الخصم: %d\nمفخخ: %d" % [maxi(r.lives[0], 0), maxi(r.lives[1], 0), r.live_left()]
+	for p in 2:
+		for k in 3:
+			bulbs[p][k].visible = k < r.lives[p]
 	for i in 6:
 		for k in 2:
 			wire_nodes[i][k].rotation.x = (0.45 if k == 0 else -0.45) if r.cut[i] else 0.0
@@ -345,7 +519,12 @@ func _game_over() -> bool:
 func _begin_player() -> void:
 	if _game_over():
 		return
-	state = PLAY
+	state = IDLE
+	_lamps("", "")
+	if not await _turn_table(false):
+		return
+	if not intro_cam:
+		state = PLAY
 	used_lens = false
 	if r.taped >= 0 and r.uncut() == [r.taped]:
 		r.taped = -1
@@ -371,11 +550,19 @@ func do_cut(i: int, cutter: int) -> void:
 	var who := "انت" if cutter == 0 else "الخصم"
 	var round_before := r.round_no
 	_play("cut")
+	var target := _wire_point(i, 0.1)
+	if cutter == 0:
+		_reach(my_hand, target + Vector3(0.2, 0.2, 0.6))
+	else:
+		var hand := foe_hands[0 if target.x < 0 else 1]
+		_reach(hand, target + Vector3(0, 0.25, -0.5))
 	var boom := r.cut_wire(i, cutter)
 	_say(who + (" قص... انفجار! 💥" if boom else " قص... سليم"))
 	if boom:
 		_play("boom")
-		shake = 0.5
+		shake = 0.6
+		fade.color = Color(1.0, 0.55, 0.2, 0.9)
+		create_tween().tween_property(fade, "color:a", 0.0, 0.7)
 		Input.vibrate_handheld(400)
 	if r.round_no != round_before:
 		message.text += "\nجولة جديدة"
@@ -387,6 +574,8 @@ func do_cut(i: int, cutter: int) -> void:
 func _enemy_turn() -> void:
 	state = IDLE
 	_refresh()
+	if not await _turn_table(true):
+		return
 	if r.taped >= 0 and r.uncut() == [r.taped]:
 		r.taped = -1
 	var options := r.uncut().filter(func(i): return r.can_cut(i))
@@ -491,8 +680,8 @@ func _near(point: Vector3, at: Vector2, radius: float) -> bool:
 
 func _wire_at(at: Vector2) -> int:
 	for i in 6:
-		var a := cam.unproject_position(Vector3(-1.75 + i * 0.7, 0.55, -1.1))
-		var b := cam.unproject_position(Vector3(-1.75 + i * 0.7, 0.55, 1.1))
+		var a := cam.unproject_position(_wire_point(i, -0.7))
+		var b := cam.unproject_position(_wire_point(i, 0.9))
 		if Geometry2D.get_closest_point_to_segment(at, a, b).distance_to(at) < 40.0:
 			return i
 	return -1
@@ -545,7 +734,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	time += delta
-	timer_label.text = "00:%02d" % (59 - int(time) % 60)
+	timer_label.text = "00:%02d  [%d]" % [59 - int(time) % 60, r.live_left()]
 	shake = maxf(shake - delta, 0.0)
-	cam.h_offset = randf_range(-shake, shake) * 0.4
-	cam.v_offset = randf_range(-shake, shake) * 0.4
+	# تنفس اللاعب ورمشة اللمبة والشمعة
+	cam.h_offset = randf_range(-shake, shake) * 0.4 + sin(time * 0.7) * 0.015
+	cam.v_offset = randf_range(-shake, shake) * 0.4 + sin(time * 1.4) * 0.012
+	candle.light_energy = 1.2 + sin(time * 13.0) * 0.15 + randf() * 0.2
+	if not intro_cam:
+		lamp.light_energy = 0.8 if randf() < 0.006 else 3.6
+		foe_head.rotation.y = sin(time * 0.4) * 0.12
