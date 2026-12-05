@@ -158,7 +158,7 @@ func _build_room() -> void:
 	lamp = OmniLight3D.new()
 	lamp.position = Vector3(0, 3.6, -0.6)
 	lamp.light_color = Color("FFC27A")
-	lamp.light_energy = 3.6
+	lamp.light_energy = 4.6
 	lamp.omni_range = 12
 	lamp.shadow_enabled = true
 	add_child(lamp)
@@ -231,8 +231,7 @@ func _build_room() -> void:
 	# الخصم: راس ويدين فقط
 	foe_head = _model("mask", Vector3(0, 2.3, -4.4), 2.4, Vector3.ZERO)
 	for side in [-1.0, 1.0]:
-		var hand := _model("glove", Vector3(side * 2.5, 0.35, -3.0), 1.7, Vector3(0, -90, 0))
-		hand.scale.x = side
+		var hand := _glove(side, Vector3(side * 2.4, 0.4, -2.8), 1.5, Vector3(0, -90, 0))
 		_tint(hand, Color(0.55, 0.5, 0.45))
 		foe_hands.append(hand)
 
@@ -241,7 +240,7 @@ func _build_hands() -> void:
 	my_hand.position = Vector3(2.0, 0.5, 5.5)
 	add_child(my_hand)
 	_model("cutter", Vector3(0, 0, -0.6), 1.5, Vector3(0, -90, 0), my_hand)
-	var glove := _model("glove", Vector3(0.25, 0.05, 0.35), 1.6, Vector3(0, 90, 0), my_hand)
+	var glove := _glove(1.0, Vector3(0.25, 0.05, 0.35), 1.4, Vector3(0, 90, 0), my_hand)
 	_tint(glove, Color(0.5, 0.45, 0.4))
 	my_hand.visible = false
 
@@ -287,7 +286,7 @@ func _intro() -> void:
 	t.tween_interval(1.6)
 	t.tween_property(fade, "color:a", 0.0, 0.8)
 	t.tween_callback(credit.hide)
-	for e in [2.0, 0.0, 3.0, 0.4, 3.6]:
+	for e in [2.0, 0.0, 3.0, 0.4, 4.6]:
 		t.tween_property(lamp, "light_energy", e, 0.12)
 	t.tween_method(func(k: float): cam.look_at_from_position(Vector3(0, 6.5, 8.0).lerp(CAM_POS, k), Vector3(0, 1.5, -3).lerp(CAM_LOOK, k)), 0.0, 1.0, 1.6).set_trans(Tween.TRANS_SINE)
 	t.tween_property(foe_head, "position:y", 2.3, 1.2).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
@@ -298,6 +297,48 @@ func _intro() -> void:
 	if id == game_id:
 		state = PLAY
 		_say("اسحب بالعرض على سلك باش تقصه، أو لفوق باش تجبر خصمك")
+
+# ملف القفاز فيه الفردتين في شبكة وحدة، نقسمه ونأخذ وحدة
+func _glove(side: float, pos: Vector3, size: float, rot: Vector3, parent: Node = self) -> Node3D:
+	var scene: Node3D = load("res://models/glove.glb").instantiate()
+	var src: MeshInstance3D = scene.find_children("*", "MeshInstance3D", true, false)[0]
+	var arrays := src.mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var index: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	var box := src.mesh.get_aabb()
+	var axis := box.get_longest_axis_index()
+	var mid := box.get_center()[axis]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for t in range(0, index.size(), 3):
+		var c := (verts[index[t]][axis] + verts[index[t + 1]][axis] + verts[index[t + 2]][axis]) / 3.0
+		if (c - mid) * side < 0.0:
+			continue
+		for k in 3:
+			var v := index[t + k]
+			st.set_normal(arrays[Mesh.ARRAY_NORMAL][v])
+			st.set_uv(arrays[Mesh.ARRAY_TEX_UV][v])
+			st.add_vertex(verts[v])
+	st.generate_tangents()
+	var half := st.commit()
+	half.surface_set_material(0, src.mesh.surface_get_material(0))
+	scene.free()
+	var holder := Node3D.new()
+	holder.position = pos
+	parent.add_child(holder)
+	var turned := Node3D.new()
+	turned.rotation_degrees = rot
+	holder.add_child(turned)
+	var node := MeshInstance3D.new()
+	node.mesh = half
+	turned.add_child(node)
+	# نفس اتجاه المجسم الأصلي (Z لفوق) ونوسطه
+	var b := half.get_aabb()
+	var scale_to := size / b.get_longest_axis_size()
+	var basis := Basis(Vector3.RIGHT, -PI / 2).scaled(Vector3.ONE * scale_to)
+	node.transform = Transform3D(basis, -(basis * b.get_center()))
+	print("glove half %s axis %d" % [b.size, axis])
+	return holder
 
 # يحمل مجسم، يوسطه، ويخلي أكبر بعد فيه = size
 func _model(id: String, pos: Vector3, size: float, rot: Vector3, parent: Node = self) -> Node3D:
@@ -350,7 +391,7 @@ func _build_bomb() -> void:
 	_box(Vector3(3.6, 0.35, 0.35), Vector3(0, 0.32, -0.75), steel, rig)
 	_box(Vector3(3.6, 0.35, 0.35), Vector3(0, 0.32, 0.95), steel, rig)
 	_model("bomb", Vector3(0, 0.8, -1.2), 3.2, Vector3.ZERO, rig)
-	timer_label = _text3d("00:59", Vector3(0, 1.45, -1.0), 70, DANGER, rig)
+	timer_label = _text3d("00:59", Vector3(0, 1.25, -0.8), 44, DANGER, rig)
 	for i in 6:
 		var x := -1.5 + i * 0.6
 		var mat := _mat(Color(WIRE_COLORS[i]).darkened(0.25), 0.1, 0.3)
@@ -403,11 +444,11 @@ func _lamp_button(color: Color, pos: Vector3, text: String) -> Node3D:
 	return n
 
 func _build_items() -> void:
-	var spots := {"lens": Vector3(-3.4, 0.2, 0.2), "tape": Vector3(-3.2, 0.15, 1.8), "double": Vector3(3.4, 0.15, 0.2), "shuffle": Vector3(3.2, 0.15, 1.8)}
+	var spots := {"lens": Vector3(-3.6, 0.2, -0.4), "tape": Vector3(-3.2, 0.15, 1.8), "double": Vector3(3.6, 0.15, -0.4), "shuffle": Vector3(3.2, 0.15, 1.8)}
 	for id in ITEM_NAMES:
 		_item(id, spots[id])
-	yes_lamp = _lamp_button(Color("6BBF59"), Vector3(-1.3, 0.15, 2.7), "")
-	no_lamp = _lamp_button(DANGER, Vector3(1.3, 0.15, 2.7), "")
+	yes_lamp = _lamp_button(Color("6BBF59"), Vector3(-2.7, 0.15, 1.0), "")
+	no_lamp = _lamp_button(DANGER, Vector3(2.7, 0.15, 1.0), "")
 	# الأرواح: لمبات حمراء على الطاولة
 	var dome := SphereMesh.new()
 	dome.radius = 0.13
@@ -741,5 +782,5 @@ func _process(delta: float) -> void:
 	cam.v_offset = randf_range(-shake, shake) * 0.4 + sin(time * 1.4) * 0.012
 	candle.light_energy = 1.2 + sin(time * 13.0) * 0.15 + randf() * 0.2
 	if not intro_cam:
-		lamp.light_energy = 0.8 if randf() < 0.006 else 3.6
+		lamp.light_energy = 1.0 if randf() < 0.006 else 4.6
 		foe_head.rotation.y = sin(time * 0.4) * 0.12
