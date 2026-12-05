@@ -147,16 +147,53 @@ func _build_room() -> void:
 	add_child(lamp)
 	_box(Vector3(6.4, 0.3, 9), Vector3(0, -0.15, 0), _grain(_mat(Color("4A3426"), 0.5, 0.65)))
 	_box(Vector3(20, 8, 0.3), Vector3(0, 1, -6), _grain(_mat(Color("16323A"))))
-	# الخصم: معطف وقناع غاز
-	var coat := _mat(Color("1B2226"))
-	_box(Vector3(2.4, 1.8, 0.7), Vector3(0, 0.6, -5), coat)
-	var head := SphereMesh.new()
-	head.radius = 0.6
-	head.height = 1.3
-	_mesh(head, Vector3(0, 2.0, -4.8), coat)
-	for x in [-0.23, 0.23]:
-		_cyl(0.16, 0.1, Vector3(x, 2.15, -4.22), _mat(LAMP, 0.2, 0.1, 1.5)).rotation.x = PI / 2
-	_cyl(0.26, 0.35, Vector3(0, 1.7, -4.2), _grain(_mat(Color("3C403C"), 0.8, 0.4))).rotation.x = PI / 2
+	# الخصم: جسم ضايع في الظلام، قناع، ويدين على الطاولة
+	_box(Vector3(2.4, 1.8, 0.7), Vector3(0, 0.4, -5.1), _mat(Color("10161A")))
+	_model("mask", Vector3(0, 1.9, -4.5), 1.9, Vector3.ZERO)
+	for side in [-1.0, 1.0]:
+		var hand := _model("glove", Vector3(side * 1.7, 0.25, -3.4), 1.1, Vector3.ZERO)
+		hand.scale.x = -side
+		_tint(hand, Color(0.3, 0.28, 0.26))
+
+# يحمل مجسم، يوسطه، ويخلي أكبر بعد فيه = size
+func _model(id: String, pos: Vector3, size: float, rot: Vector3, parent: Node = self) -> Node3D:
+	var holder := Node3D.new()
+	holder.position = pos
+	parent.add_child(holder)
+	var turned := Node3D.new()
+	turned.rotation_degrees = rot
+	holder.add_child(turned)
+	var inner: Node3D = load("res://models/%s.glb" % id).instantiate()
+	turned.add_child(inner)
+	var box := _bounds(inner, Transform3D.IDENTITY)
+	var k := size / maxf(box.get_longest_axis_size(), 0.0001)
+	inner.scale *= k
+	inner.position = (inner.position - box.get_center()) * k
+	print("model %s bounds %s" % [id, box.size])
+	return holder
+
+func _bounds(node: Node, xform: Transform3D) -> AABB:
+	if node is Node3D:
+		xform = xform * node.transform
+	var out := AABB()
+	if node is MeshInstance3D:
+		out = xform * node.get_aabb()
+	for child in node.get_children():
+		var b := _bounds(child, xform)
+		if b.size != Vector3.ZERO:
+			out = b if out.size == Vector3.ZERO else out.merge(b)
+	return out
+
+func _tint(node: Node, color: Color) -> void:
+	if node is MeshInstance3D:
+		for i in node.mesh.get_surface_count():
+			var m: Material = node.mesh.surface_get_material(i)
+			if m is BaseMaterial3D:
+				var copy: BaseMaterial3D = m.duplicate()
+				copy.albedo_color = color
+				node.set_surface_override_material(i, copy)
+	for child in node.get_children():
+		_tint(child, color)
 
 func _build_bomb() -> void:
 	var steel := _grain(_mat(Color("4A5240"), 0.7, 0.45))
@@ -164,8 +201,7 @@ func _build_bomb() -> void:
 	_box(Vector3(4.6, 0.5, 0.7), Vector3(0, 0.25, 1.5), steel)
 	_box(Vector3(1.8, 0.08, 0.7), Vector3(0, 0.64, -1.7), _mat(Color("050505"), 0.0, 0.2))
 	timer_label = _text3d("00:60", Vector3(0, 0.85, -1.7), 110, DANGER)
-	for x in [-2.0, 2.0]:
-		_cyl(0.22, 1.2, Vector3(x, 0.75, -1.7), _mat(Color("8A2A1E"), 0.3, 0.5)).rotation.x = PI / 2
+	_model("bomb", Vector3(0, 0.9, -2.2), 4.4, Vector3.ZERO)
 	for i in 6:
 		var x := -1.75 + i * 0.7
 		var mat := _mat(Color(WIRE_COLORS[i]), 0.0, 0.35, 0.15)
@@ -187,19 +223,14 @@ func _item(id: String, pos: Vector3) -> void:
 	var metal := _grain(_mat(Color("8C8C88"), 0.9, 0.3))
 	match id:
 		"lens":
-			var ring := TorusMesh.new()
-			ring.inner_radius = 0.22
-			ring.outer_radius = 0.32
-			_mesh(ring, Vector3.ZERO, metal, n)
-			_box(Vector3(0.1, 0.1, 0.4), Vector3(0, 0, 0.46), _mat(Color("2A1A10")), n)
+			_model("lens", Vector3.ZERO, 1.0, Vector3.ZERO, n)
 		"tape":
 			var roll := TorusMesh.new()
 			roll.inner_radius = 0.14
 			roll.outer_radius = 0.33
 			_mesh(roll, Vector3.ZERO, _mat(Color("1F5F8B")), n)
 		"double":
-			for a in [-0.4, 0.4]:
-				_box(Vector3(0.09, 0.09, 0.8), Vector3.ZERO, metal, n).rotation.y = a
+			_model("cutter", Vector3.ZERO, 1.0, Vector3.ZERO, n)
 		"shuffle":
 			_box(Vector3(0.45, 0.45, 0.45), Vector3(0, 0.1, 0), _mat(Color("D9D0BA")), n).rotation.y = 0.6
 	_text3d(ITEM_NAMES[id], Vector3(0, 0.25, 0.6), 48, BONE, n)
@@ -245,6 +276,17 @@ func _build_ui() -> void:
 			hud = l
 		else:
 			message = l
+
+	# رخصة CC BY تطلب ذكر أصحاب المجسمات داخل اللعبة
+	var credit := Label.new()
+	credit.text = "3D (CC BY 4.0, modified): Time Bomb - barism09 | Garden Scissors - Luna_Vanhaezebrouck\nMagnifying Glass - re1monsen | Gas Mask - csheffield | Military gloves - Karnaval\nsketchfab.com - creativecommons.org/licenses/by/4.0"
+	credit.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	credit.offset_top = -70
+	credit.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	credit.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	credit.add_theme_font_size_override("font_size", 14)
+	credit.modulate = Color(1, 1, 1, 0.5)
+	layer.add_child(credit)
 
 func _say(text: String) -> void:
 	message.text = text
