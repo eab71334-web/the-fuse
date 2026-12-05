@@ -151,9 +151,9 @@ func _build_room() -> void:
 	_box(Vector3(2.4, 1.8, 0.7), Vector3(0, 0.4, -5.1), _mat(Color("10161A")))
 	_model("mask", Vector3(0, 2.1, -4.3), 2.3, Vector3.ZERO)
 	for side in [-1.0, 1.0]:
-		var hand := _model("glove", Vector3(side * 2.35, 0.5, -3.3), 1.7, Vector3(0, 90, 0))
+		var hand := _model("glove", Vector3(side * 2.2, 1.7, -3.0), 2.0, Vector3(40, -90, 0))
 		hand.scale.x = -side
-		_tint(hand, Color(0.55, 0.5, 0.45))
+		_tint(hand, Color(0.8, 0.75, 0.65))
 
 # يحمل مجسم، يوسطه، ويخلي أكبر بعد فيه = size
 func _model(id: String, pos: Vector3, size: float, rot: Vector3, parent: Node = self) -> Node3D:
